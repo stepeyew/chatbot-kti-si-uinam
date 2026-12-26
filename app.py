@@ -2,6 +2,7 @@ import os
 import time
 import streamlit as st
 from dotenv import load_dotenv
+from google import genai
 from langchain_community.document_loaders import PyPDFDirectoryLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
@@ -46,8 +47,20 @@ def init_rag_components():
     )
     retriever = vectorstore.as_retriever(search_kwargs={"k": 3})
     
-    # 4. Konfigurasi LLM
-    llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.2)
+    # 4. Otomatis mendeteksi model Gemini yang aktif di API Key kamu
+    client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
+    available_models = [m.name.replace("models/", "") for m in client.models.list()]
+    
+    preferred_models = [
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+    ]
+    selected_model = next((m for m in preferred_models if m in available_models), available_models[0])
+    
+    llm = ChatGoogleGenerativeAI(model=selected_model, temperature=0.2)
     system_prompt = (
         "Anda adalah Asisten Penulisan Karya Tulis Ilmiah (KTI) resmi Program Studi Sistem Informasi "
         "UIN Alauddin Makassar. Jawab pertanyaan mahasiswa HANYA berdasarkan konteks dokumen Pedoman KTI "
