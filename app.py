@@ -8,6 +8,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_community.vectorstores import Chroma
+from langchain_community.retrievers import BM25Retriever
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 
@@ -15,7 +16,7 @@ load_dotenv()
 
 st.set_page_config(page_title="Asisten KTI SI UINAM", page_icon="📚", layout="centered")
 st.title("📚 Asisten Penulisan Karya Tulis Ilmiah (KTI)")
-st.caption("Program Studi Sistem Informasi • UIN Alauddin Makassar (Berbasis RAG & Gemini)")
+st.caption("Program Studi Sistem Informasi • UIN Alauddin Makassar (Berbasis Hybrid RAG & Gemini)")
 
 with st.sidebar:
     st.header("Tentang Aplikasi")
@@ -38,23 +39,15 @@ def init_rag_components():
     text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
     splits = text_splitter.split_documents(docs)
     
-    # 3. Hybrid Retrieval (Gabungan Pencarian Kata Kunci BM25 + Vektor ChromaDB)
-    from langchain_community.retrievers import BM25Retriever
-    from langchain.retrievers import EnsembleRetriever
-
+    # 3. Hybrid Retrieval (BM25 Keyword + ChromaDB Vector) tanpa EnsembleRetriever lama
     embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
     vectorstore = Chroma.from_documents(documents=splits, embedding=embeddings)
     vector_retriever = vectorstore.as_retriever(search_kwargs={"k": 4})
 
     bm25_retriever = BM25Retriever.from_documents(splits)
     bm25_retriever.k = 4
-
-    retriever = EnsembleRetriever(
-        retrievers=[bm25_retriever, vector_retriever],
-        weights=[0.5, 0.5]
-    )
     
-    # 4. Otomatis mendeteksi model Gemini yang aktif di API Key kamu
+    # 4. Otomatis mendeteksi model Gemini yang aktif
     client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
     available_models = [m.name.replace("models/", "") for m in client.models.list()]
     
@@ -86,13 +79,27 @@ def init_rag_components():
     ])
     
     chain = prompt | llm | StrOutputParser()
-    return retriever, chain
+    return bm25_retriever, vector_retriever, chain
+
+def hybrid_search(query, bm25_ret, vec_ret):
+    bm25_docs = bm25_ret.invoke(query)
+    vec_docs = vec_ret.invoke(query)
+    
+    # Gabungkan hasil tanpa duplikasi halaman/teks
+    seen = set()
+    combined = []
+    for doc in bm25_docs + vec_docs:
+        key = (doc.metadata.get("source"), doc.metadata.get("page"), doc.page_content[:100])
+        if key not in seen:
+            seen.add(key)
+            combined.append(doc)
+    return combined[:6]
 
 if not os.path.exists("data") or not os.listdir("data"):
     st.error("Folder `data/` kosong. Masukkan file `Pedoman KTI UIN Alauddin 2023.pdf` dan `Template KTI Sistem Informasi.pdf`.")
     st.stop()
 
-retriever, chain = init_rag_components()
+bm25_retriever, vector_retriever, chain = init_rag_components()
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -110,7 +117,7 @@ if user_query := st.chat_input("Tanyakan aturan margin, font, sitasi, transliter
         with st.spinner("Menelusuri Pedoman KTI..."):
             start_time = time.time()
             
-            retrieved_docs = retriever.invoke(user_query)
+            retrieved_docs = hybrid_search(user_query, bm25_retriever, vector_retriever)
             context_text = "\n\n".join([doc.page_content for doc in retrieved_docs])
             
             answer = chain.invoke({"context": context_text, "input": user_query})
