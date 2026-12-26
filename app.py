@@ -36,8 +36,8 @@ def init_rag_components():
     text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
     splits = text_splitter.split_documents(docs)
     
-    # 3. Embedding & Penyimpanan Vektor (ChromaDB)
-    embeddings = GoogleGenerativeAIEmbeddings(model="models/text-embedding-004")
+    # 3. Embedding & Penyimpanan Vektor (Ganti ke gemini-embedding-001)
+    embeddings = GoogleGenerativeAIEmbeddings(model="models/gemini-embedding-001")
     vectorstore = Chroma.from_documents(
         documents=splits, 
         embedding=embeddings, 
@@ -45,8 +45,8 @@ def init_rag_components():
     )
     retriever = vectorstore.as_retriever(search_kwargs={"k": 3})
     
-    # 4. Konfigurasi LLM & System Prompt
-    llm = ChatGoogleGenerativeAI(model="gemini-1.5-flash", temperature=0.2)
+    # 4. Konfigurasi LLM (Ganti ke gemini-2.5-flash)
+    llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.2)
     system_prompt = (
         "Anda adalah Asisten Penulisan Karya Tulis Ilmiah (KTI) resmi Program Studi Sistem Informasi "
         "UIN Alauddin Makassar. Jawab pertanyaan mahasiswa HANYA berdasarkan konteks dokumen Pedoman KTI "
