@@ -46,7 +46,7 @@ def init_rag_components():
     )
     retriever = vectorstore.as_retriever(search_kwargs={"k": 3})
     
-    # 4. Konfigurasi LLM Gemini 2.5 Flash
+    # 4. Konfigurasi LLM
     llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.2)
     system_prompt = (
         "Anda adalah Asisten Penulisan Karya Tulis Ilmiah (KTI) resmi Program Studi Sistem Informasi "
