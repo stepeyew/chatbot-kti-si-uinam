@@ -4,7 +4,8 @@ import streamlit as st
 from dotenv import load_dotenv
 from langchain_community.document_loaders import PyPDFDirectoryLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_google_genai import GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_community.vectorstores import Chroma
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
@@ -36,8 +37,8 @@ def init_rag_components():
     text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
     splits = text_splitter.split_documents(docs)
     
-    # 3. Embedding & Penyimpanan Vektor (Ganti ke gemini-embedding-001)
-    embeddings = GoogleGenerativeAIEmbeddings(model="models/gemini-embedding-001")
+    # 3. Embedding Lokal (Gratis tanpa limit API) & ChromaDB
+    embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
     vectorstore = Chroma.from_documents(
         documents=splits, 
         embedding=embeddings, 
@@ -45,7 +46,7 @@ def init_rag_components():
     )
     retriever = vectorstore.as_retriever(search_kwargs={"k": 3})
     
-    # 4. Konfigurasi LLM (Ganti ke gemini-2.5-flash)
+    # 4. Konfigurasi LLM Gemini 2.5 Flash
     llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.2)
     system_prompt = (
         "Anda adalah Asisten Penulisan Karya Tulis Ilmiah (KTI) resmi Program Studi Sistem Informasi "
@@ -89,11 +90,9 @@ if user_query := st.chat_input("Tanyakan aturan margin, font, sitasi, transliter
         with st.spinner("Menelusuri Pedoman KTI..."):
             start_time = time.time()
             
-            # Ambil 3 dokumen relevan & gabungkan teksnya
             retrieved_docs = retriever.invoke(user_query)
             context_text = "\n\n".join([doc.page_content for doc in retrieved_docs])
             
-            # Generate jawaban
             answer = chain.invoke({"context": context_text, "input": user_query})
             latency = round(time.time() - start_time, 2)
             
