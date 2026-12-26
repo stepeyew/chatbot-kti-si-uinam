@@ -6,15 +6,14 @@ from langchain_community.document_loaders import PyPDFDirectoryLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_google_genai import GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI
 from langchain_community.vectorstores import Chroma
-from langchain.chains import create_retrieval_chain
-from langchain.chains.combine_documents import create_stuff_documents_chain
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
 
 load_dotenv()
 
 st.set_page_config(page_title="Asisten KTI SI UINAM", page_icon="📚", layout="centered")
 st.title("📚 Asisten Penulisan Karya Tulis Ilmiah (KTI)")
-st.caption("Program Studi Sistem Informasi • UIN Alauddin Makassar (Berbasis RAG & Gemini 1.5 Flash)")
+st.caption("Program Studi Sistem Informasi • UIN Alauddin Makassar (Berbasis RAG & Gemini)")
 
 with st.sidebar:
     st.header("Tentang Aplikasi")
@@ -28,7 +27,7 @@ with st.sidebar:
         st.rerun()
 
 @st.cache_resource
-def init_rag_pipeline():
+def init_rag_components():
     # 1. Memuat dokumen PDF dari folder /data
     loader = PyPDFDirectoryLoader("data")
     docs = loader.load()
@@ -46,7 +45,7 @@ def init_rag_pipeline():
     )
     retriever = vectorstore.as_retriever(search_kwargs={"k": 3})
     
-    # 4. Konfigurasi LLM & System Prompt (Mitigasi Halusinasi & Etika Akademik)
+    # 4. Konfigurasi LLM & System Prompt
     llm = ChatGoogleGenerativeAI(model="gemini-1.5-flash", temperature=0.2)
     system_prompt = (
         "Anda adalah Asisten Penulisan Karya Tulis Ilmiah (KTI) resmi Program Studi Sistem Informasi "
@@ -65,14 +64,14 @@ def init_rag_pipeline():
         ("human", "{input}"),
     ])
     
-    qa_chain = create_stuff_documents_chain(llm, prompt)
-    return create_retrieval_chain(retriever, qa_chain)
+    chain = prompt | llm | StrOutputParser()
+    return retriever, chain
 
 if not os.path.exists("data") or not os.listdir("data"):
     st.error("Folder `data/` kosong. Masukkan file `Pedoman KTI UIN Alauddin 2023.pdf` dan `Template KTI Sistem Informasi.pdf`.")
     st.stop()
 
-rag_chain = init_rag_pipeline()
+retriever, chain = init_rag_components()
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -89,13 +88,18 @@ if user_query := st.chat_input("Tanyakan aturan margin, font, sitasi, transliter
     with st.chat_message("assistant"):
         with st.spinner("Menelusuri Pedoman KTI..."):
             start_time = time.time()
-            response = rag_chain.invoke({"input": user_query})
+            
+            # Ambil 3 dokumen relevan & gabungkan teksnya
+            retrieved_docs = retriever.invoke(user_query)
+            context_text = "\n\n".join([doc.page_content for doc in retrieved_docs])
+            
+            # Generate jawaban
+            answer = chain.invoke({"context": context_text, "input": user_query})
             latency = round(time.time() - start_time, 2)
             
-            answer = response["answer"]
             sources = sorted(set([
                 f"{os.path.basename(doc.metadata.get('source', ''))} (Hal. {doc.metadata.get('page', 0) + 1})" 
-                for doc in response["context"]
+                for doc in retrieved_docs
             ]))
             
             full_response = f"{answer}\n\n---\n**📄 Sumber:** {', '.join(sources)} | **⏱️ Latensi:** {latency} detik"
