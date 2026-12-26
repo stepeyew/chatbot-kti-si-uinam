@@ -7,3 +7,4 @@ sentence-transformers
 chromadb
 pypdf
 python-dotenv
+rank-bm25
