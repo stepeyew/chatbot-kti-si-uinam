@@ -38,14 +38,21 @@ def init_rag_components():
     text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
     splits = text_splitter.split_documents(docs)
     
-    # 3. Embedding Lokal (Gratis tanpa limit API) & ChromaDB
+    # 3. Hybrid Retrieval (Gabungan Pencarian Kata Kunci BM25 + Vektor ChromaDB)
+    from langchain_community.retrievers import BM25Retriever
+    from langchain.retrievers import EnsembleRetriever
+
     embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
-    vectorstore = Chroma.from_documents(
-        documents=splits, 
-        embedding=embeddings, 
-        persist_directory="./chroma_db"
+    vectorstore = Chroma.from_documents(documents=splits, embedding=embeddings)
+    vector_retriever = vectorstore.as_retriever(search_kwargs={"k": 4})
+
+    bm25_retriever = BM25Retriever.from_documents(splits)
+    bm25_retriever.k = 4
+
+    retriever = EnsembleRetriever(
+        retrievers=[bm25_retriever, vector_retriever],
+        weights=[0.5, 0.5]
     )
-    retriever = vectorstore.as_retriever(search_kwargs={"k": 3})
     
     # 4. Otomatis mendeteksi model Gemini yang aktif di API Key kamu
     client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
