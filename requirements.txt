@@ -4,7 +4,7 @@ langchain-community
 langchain-google-genai
 langchain-huggingface
 sentence-transformers
-chromadb
+faiss-cpu
 pypdf
 python-dotenv
 rank-bm25

@@ -1,4 +1,5 @@
 import os
+import gc
 import time
 import streamlit as st
 from dotenv import load_dotenv
@@ -6,7 +7,7 @@ from langchain_community.document_loaders import PyPDFDirectoryLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_community.vectorstores import Chroma
+from langchain_community.vectorstores import FAISS
 from langchain_community.retrievers import BM25Retriever
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
@@ -48,30 +49,28 @@ PROMPT_TEMPLATE = ChatPromptTemplate.from_messages([
 
 @st.cache_resource
 def init_rag_components():
-    # 1. Memuat dokumen PDF dari folder /data
     loader = PyPDFDirectoryLoader("data")
     docs = loader.load()
     
-    # 2. Pemecahan teks (Chunking)
     text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
     splits = text_splitter.split_documents(docs)
     
-    # Pisahkan chunk berdasarkan dokumen agar pencarian berimbang
     pedoman_splits = [d for d in splits if "Pedoman" in d.metadata.get("source", "")]
     template_splits = [d for d in splits if "Template" in d.metadata.get("source", "")]
     
-    embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
+    # Model embedding ultra-ringan (80MB, hemat RAM Streamlit Cloud)
+    embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
     
-    # Retriever khusus Pedoman KTI 2023
-    vec_pedoman = Chroma.from_documents(documents=pedoman_splits, embedding=embeddings, collection_name="pedoman").as_retriever(search_kwargs={"k": 2})
+    # FAISS jauh lebih ringan daripada ChromaDB
+    vec_pedoman = FAISS.from_documents(pedoman_splits, embeddings).as_retriever(search_kwargs={"k": 2})
     bm25_pedoman = BM25Retriever.from_documents(pedoman_splits)
     bm25_pedoman.k = 2
     
-    # Retriever khusus Template KTI Sistem Informasi
-    vec_template = Chroma.from_documents(documents=template_splits, embedding=embeddings, collection_name="template").as_retriever(search_kwargs={"k": 2})
+    vec_template = FAISS.from_documents(template_splits, embeddings).as_retriever(search_kwargs={"k": 2})
     bm25_template = BM25Retriever.from_documents(template_splits)
     bm25_template.k = 2
     
+    gc.collect()
     return (bm25_pedoman, vec_pedoman, bm25_template, vec_template)
 
 def hybrid_search(query, retrievers):
@@ -94,7 +93,6 @@ def hybrid_search(query, retrievers):
     return combined[:6]
 
 def generate_answer(context_text, user_query):
-    # Urutan model stabil yang diuji berurutan jika terjadi gangguan
     candidate_models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-pro"]
     last_error = None
     for model_name in candidate_models:
