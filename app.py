@@ -29,6 +29,24 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
+SYSTEM_PROMPT = (
+    "Anda adalah Asisten Penulisan Karya Tulis Ilmiah (KTI) resmi Program Studi Sistem Informasi "
+    "UIN Alauddin Makassar. Jawab pertanyaan mahasiswa HANYA berdasarkan konteks dokumen Pedoman KTI "
+    "UIN Alauddin 2023 dan Template KTI Sistem Informasi berikut.\n"
+    "Aturan Ketat:\n"
+    "1. Jika jawaban tidak ditemukan di dalam konteks, katakan dengan sopan bahwa informasi tersebut "
+    "tidak tercantum dalam Pedoman KTI maupun Template KTI Prodi.\n"
+    "2. Jika mahasiswa meminta Anda menuliskan isi naskah bab skripsi mereka secara otomatis, "
+    "tolak dengan sopan demi menjaga integritas akademik (anti-plagiarisme) dan berikan panduan aturan penulisannya saja.\n"
+    "3. Dilarang mengarang jawaban di luar konteks.\n\n"
+    "Konteks:\n{context}"
+)
+
+PROMPT_TEMPLATE = ChatPromptTemplate.from_messages([
+    ("system", SYSTEM_PROMPT),
+    ("human", "{input}"),
+])
+
 @st.cache_resource
 def init_rag_components():
     # 1. Memuat dokumen PDF dari folder /data
@@ -60,8 +78,6 @@ def init_rag_components():
     available_models = [m.name.replace("models/", "") for m in client.models.list()]
     
     preferred_models = [
-        "gemini-3.5-flash",
-        "gemini-3.5-flash-lite",
         "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
         "gemini-2.0-flash",
@@ -69,24 +85,7 @@ def init_rag_components():
     selected_model = next((m for m in preferred_models if m in available_models), available_models[0])
     
     llm = ChatGoogleGenerativeAI(model=selected_model, temperature=0.2)
-    system_prompt = (
-        "Anda adalah Asisten Penulisan Karya Tulis Ilmiah (KTI) resmi Program Studi Sistem Informasi "
-        "UIN Alauddin Makassar. Jawab pertanyaan mahasiswa HANYA berdasarkan konteks dokumen Pedoman KTI "
-        "UIN Alauddin 2023 dan Template KTI Sistem Informasi berikut.\n"
-        "Aturan Ketat:\n"
-        "1. Jika jawaban tidak ditemukan di dalam konteks, katakan dengan sopan bahwa informasi tersebut "
-        "tidak tercantum dalam Pedoman KTI maupun Template KTI Prodi.\n"
-        "2. Jika mahasiswa meminta Anda menuliskan isi naskah bab skripsi mereka secara otomatis, "
-        "tolak dengan sopan demi menjaga integritas akademik (anti-plagiarisme) dan berikan panduan aturan penulisannya saja.\n"
-        "3. Dilarang mengarang jawaban di luar konteks.\n\n"
-        "Konteks:\n{context}"
-    )
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", system_prompt),
-        ("human", "{input}"),
-    ])
-    
-    chain = prompt | llm | StrOutputParser()
+    chain = PROMPT_TEMPLATE | llm | StrOutputParser()
     return (bm25_pedoman, vec_pedoman, bm25_template, vec_template), chain
 
 def hybrid_search(query, retrievers):
@@ -133,7 +132,14 @@ if user_query := st.chat_input("Tanyakan aturan margin, font, sitasi, transliter
             retrieved_docs = hybrid_search(user_query, retrievers)
             context_text = "\n\n".join([doc.page_content for doc in retrieved_docs])
             
-            answer = chain.invoke({"context": context_text, "input": user_query})
+            # Pemanggilan LLM dengan otomatis fallback jika server utama padat
+            try:
+                answer = chain.invoke({"context": context_text, "input": user_query})
+            except Exception:
+                fallback_llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash-lite", temperature=0.2)
+                fallback_chain = PROMPT_TEMPLATE | fallback_llm | StrOutputParser()
+                answer = fallback_chain.invoke({"context": context_text, "input": user_query})
+                
             latency = round(time.time() - start_time, 2)
             
             sources = sorted(set([
