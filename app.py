@@ -90,7 +90,7 @@ def generate_answer(context_text, user_query):
     prompt = f"{SYSTEM_PROMPT}\n\nKonteks Dokumen:\n{context_text}\n\nPertanyaan Mahasiswa: {user_query}"
 
     errors_log = []
-    for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash-preview", "gemini-2.0-flash"]:
+    for model_name in ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.0-flash", "gemini-2.5-flash"]:
         try:
             response = client.models.generate_content(
                 model=model_name,
