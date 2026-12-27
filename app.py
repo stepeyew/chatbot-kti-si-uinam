@@ -73,20 +73,20 @@ def init_rag_components():
     bm25_template = BM25Retriever.from_documents(template_splits)
     bm25_template.k = 2
     
-    # 4. Otomatis mendeteksi model Gemini yang aktif
+    # 4. Otomatis mengambil model Gemini yang mendukung generateContent di API Key kamu
     client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
-    available_models = [m.name.replace("models/", "") for m in client.models.list()]
-    
-    preferred_models = [
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash",
+    flash_models = [
+        m.name.replace("models/", "")
+        for m in client.models.list()
+        if "flash" in m.name.lower() and "tts" not in m.name.lower() and "image" not in m.name.lower()
     ]
-    selected_model = next((m for m in preferred_models if m in available_models), available_models[0])
+    
+    selected_model = flash_models[0] if flash_models else "gemini-2.5-flash"
+    backup_model = flash_models[1] if len(flash_models) > 1 else selected_model
     
     llm = ChatGoogleGenerativeAI(model=selected_model, temperature=0.2)
     chain = PROMPT_TEMPLATE | llm | StrOutputParser()
-    return (bm25_pedoman, vec_pedoman, bm25_template, vec_template), chain
+    return (bm25_pedoman, vec_pedoman, bm25_template, vec_template), chain, backup_model
 
 def hybrid_search(query, retrievers):
     bm25_pedoman, vec_pedoman, bm25_template, vec_template = retrievers
@@ -111,7 +111,7 @@ if not os.path.exists("data") or not os.listdir("data"):
     st.error("Folder `data/` kosong. Masukkan file `Pedoman KTI UIN Alauddin 2023.pdf` dan `Template KTI Sistem Informasi.pdf`.")
     st.stop()
 
-retrievers, chain = init_rag_components()
+retrievers, chain, backup_model = init_rag_components()
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -132,11 +132,10 @@ if user_query := st.chat_input("Tanyakan aturan margin, font, sitasi, transliter
             retrieved_docs = hybrid_search(user_query, retrievers)
             context_text = "\n\n".join([doc.page_content for doc in retrieved_docs])
             
-            # Pemanggilan LLM dengan otomatis fallback jika server utama padat
             try:
                 answer = chain.invoke({"context": context_text, "input": user_query})
             except Exception:
-                fallback_llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash-lite", temperature=0.2)
+                fallback_llm = ChatGoogleGenerativeAI(model=backup_model, temperature=0.2)
                 fallback_chain = PROMPT_TEMPLATE | fallback_llm | StrOutputParser()
                 answer = fallback_chain.invoke({"context": context_text, "input": user_query})
                 
