@@ -76,13 +76,21 @@ def hybrid_search(query, retrievers):
     return combined[:6]
 
 def generate_answer(context_text, user_query):
-    api_key = os.environ.get("GEMINI_API_KEY") or st.secrets.get("GEMINI_API_KEY")
+    api_key = ""
+    if "GEMINI_API_KEY" in st.secrets:
+        api_key = st.secrets["GEMINI_API_KEY"].strip()
+    elif os.environ.get("GEMINI_API_KEY"):
+        api_key = os.environ.get("GEMINI_API_KEY").strip()
+
+    if not api_key:
+        st.error("GEMINI_API_KEY belum terbaca di Streamlit Secrets!")
+        st.stop()
+
     client = genai.Client(api_key=api_key)
-    
     prompt = f"{SYSTEM_PROMPT}\n\nKonteks Dokumen:\n{context_text}\n\nPertanyaan Mahasiswa: {user_query}"
-    
-    # Memanggil langsung via SDK google-genai resmi (bebas bug LangChain)
-    for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
+
+    errors_log = []
+    for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash-preview", "gemini-2.0-flash"]:
         try:
             response = client.models.generate_content(
                 model=model_name,
@@ -91,9 +99,11 @@ def generate_answer(context_text, user_query):
             )
             return response.text
         except Exception as e:
-            last_err = e
+            errors_log.append(f"{model_name}: {str(e)}")
             continue
-    raise last_err
+
+    st.error("Detail Error dari Google API:\n\n" + "\n\n".join(errors_log))
+    st.stop()
 
 if not os.path.exists("data") or not os.listdir("data"):
     st.error("Folder `data/` kosong.")
