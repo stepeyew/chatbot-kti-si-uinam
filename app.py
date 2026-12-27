@@ -39,7 +39,7 @@ def init_rag_components():
     text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
     splits = text_splitter.split_documents(docs)
     
-    # Pisahkan chunk berdasarkan dokumen agar Template KTI tidak kalah jumlah dengan Pedoman KTI
+    # Pisahkan chunk berdasarkan dokumen agar pencarian berimbang
     pedoman_splits = [d for d in splits if "Pedoman" in d.metadata.get("source", "")]
     template_splits = [d for d in splits if "Template" in d.metadata.get("source", "")]
     
@@ -92,7 +92,6 @@ def init_rag_components():
 def hybrid_search(query, retrievers):
     bm25_pedoman, vec_pedoman, bm25_template, vec_template = retrievers
     
-    # Ambil hasil berimbang dari kedua dokumen
     raw_docs = (
         bm25_pedoman.invoke(query) + 
         vec_pedoman.invoke(query) + 
@@ -113,7 +112,7 @@ if not os.path.exists("data") or not os.listdir("data"):
     st.error("Folder `data/` kosong. Masukkan file `Pedoman KTI UIN Alauddin 2023.pdf` dan `Template KTI Sistem Informasi.pdf`.")
     st.stop()
 
-bm25_retriever, vector_retriever, chain = init_rag_components()
+retrievers, chain = init_rag_components()
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -131,7 +130,7 @@ if user_query := st.chat_input("Tanyakan aturan margin, font, sitasi, transliter
         with st.spinner("Menelusuri Pedoman KTI..."):
             start_time = time.time()
             
-            retrieved_docs = hybrid_search(user_query, bm25_retriever, vector_retriever)
+            retrieved_docs = hybrid_search(user_query, retrievers)
             context_text = "\n\n".join([doc.page_content for doc in retrieved_docs])
             
             answer = chain.invoke({"context": context_text, "input": user_query})
