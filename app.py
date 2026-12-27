@@ -1,16 +1,14 @@
 import os
-import gc
 import time
 import streamlit as st
 from dotenv import load_dotenv
+from google import genai
+from google.genai import types
 from langchain_community.document_loaders import PyPDFDirectoryLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_community.vectorstores import FAISS
 from langchain_community.retrievers import BM25Retriever
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import StrOutputParser
 
 load_dotenv()
 
@@ -29,23 +27,13 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-SYSTEM_PROMPT = (
-    "Anda adalah Asisten Penulisan Karya Tulis Ilmiah (KTI) resmi Program Studi Sistem Informasi "
-    "UIN Alauddin Makassar. Jawab pertanyaan mahasiswa HANYA berdasarkan konteks dokumen Pedoman KTI "
-    "UIN Alauddin 2023 dan Template KTI Sistem Informasi berikut.\n"
-    "Aturan Ketat:\n"
-    "1. Jika jawaban tidak ditemukan di dalam konteks, katakan dengan sopan bahwa informasi tersebut "
-    "tidak tercantum dalam Pedoman KTI maupun Template KTI Prodi.\n"
-    "2. Jika mahasiswa meminta Anda menuliskan isi naskah bab skripsi mereka secara otomatis, "
-    "tolak dengan sopan demi menjaga integritas akademik (anti-plagiarisme) dan berikan panduan aturan penulisannya saja.\n"
-    "3. Dilarang mengarang jawaban di luar konteks.\n\n"
-    "Konteks:\n{context}"
-)
+SYSTEM_PROMPT = """Anda adalah Asisten Penulisan Karya Tulis Ilmiah (KTI) resmi Program Studi Sistem Informasi UIN Alauddin Makassar.
+Jawab pertanyaan mahasiswa HANYA berdasarkan konteks dokumen Pedoman KTI UIN Alauddin 2023 dan Template KTI Sistem Informasi yang diberikan.
 
-PROMPT_TEMPLATE = ChatPromptTemplate.from_messages([
-    ("system", SYSTEM_PROMPT),
-    ("human", "{input}"),
-])
+Aturan Ketat:
+1. Jika jawaban tidak ditemukan di dalam konteks, katakan dengan sopan bahwa informasi tersebut tidak tercantum dalam Pedoman KTI maupun Template KTI Prodi.
+2. Jika mahasiswa meminta Anda menuliskan isi naskah bab skripsi mereka secara otomatis, tolak dengan sopan demi menjaga integritas akademik (anti-plagiarisme) dan berikan panduan aturan penulisannya saja.
+3. Dilarang mengarang jawaban di luar konteks."""
 
 @st.cache_resource
 def init_rag_components():
@@ -58,10 +46,8 @@ def init_rag_components():
     pedoman_splits = [d for d in splits if "Pedoman" in d.metadata.get("source", "")]
     template_splits = [d for d in splits if "Template" in d.metadata.get("source", "")]
     
-    # Model embedding ultra-ringan (80MB, hemat RAM Streamlit Cloud)
     embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
     
-    # FAISS jauh lebih ringan daripada ChromaDB
     vec_pedoman = FAISS.from_documents(pedoman_splits, embeddings).as_retriever(search_kwargs={"k": 2})
     bm25_pedoman = BM25Retriever.from_documents(pedoman_splits)
     bm25_pedoman.k = 2
@@ -70,19 +56,16 @@ def init_rag_components():
     bm25_template = BM25Retriever.from_documents(template_splits)
     bm25_template.k = 2
     
-    gc.collect()
     return (bm25_pedoman, vec_pedoman, bm25_template, vec_template)
 
 def hybrid_search(query, retrievers):
     bm25_pedoman, vec_pedoman, bm25_template, vec_template = retrievers
-    
     raw_docs = (
         bm25_pedoman.invoke(query) + 
         vec_pedoman.invoke(query) + 
         bm25_template.invoke(query) + 
         vec_template.invoke(query)
     )
-    
     seen = set()
     combined = []
     for doc in raw_docs:
@@ -93,20 +76,27 @@ def hybrid_search(query, retrievers):
     return combined[:6]
 
 def generate_answer(context_text, user_query):
-    candidate_models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-pro"]
-    last_error = None
-    for model_name in candidate_models:
+    api_key = os.environ.get("GEMINI_API_KEY") or st.secrets.get("GEMINI_API_KEY")
+    client = genai.Client(api_key=api_key)
+    
+    prompt = f"{SYSTEM_PROMPT}\n\nKonteks Dokumen:\n{context_text}\n\nPertanyaan Mahasiswa: {user_query}"
+    
+    # Memanggil langsung via SDK google-genai resmi (bebas bug LangChain)
+    for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
         try:
-            llm = ChatGoogleGenerativeAI(model=model_name, temperature=0.2)
-            chain = PROMPT_TEMPLATE | llm | StrOutputParser()
-            return chain.invoke({"context": context_text, "input": user_query})
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=0.2)
+            )
+            return response.text
         except Exception as e:
-            last_error = e
+            last_err = e
             continue
-    raise last_error
+    raise last_err
 
 if not os.path.exists("data") or not os.listdir("data"):
-    st.error("Folder `data/` kosong. Masukkan file `Pedoman KTI UIN Alauddin 2023.pdf` dan `Template KTI Sistem Informasi.pdf`.")
+    st.error("Folder `data/` kosong.")
     st.stop()
 
 retrievers = init_rag_components()
