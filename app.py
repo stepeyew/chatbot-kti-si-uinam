@@ -39,13 +39,21 @@ def init_rag_components():
     text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
     splits = text_splitter.split_documents(docs)
     
-    # 3. Hybrid Retrieval (BM25 Keyword + ChromaDB Vector) tanpa EnsembleRetriever lama
+    # Pisahkan chunk berdasarkan dokumen agar Template KTI tidak kalah jumlah dengan Pedoman KTI
+    pedoman_splits = [d for d in splits if "Pedoman" in d.metadata.get("source", "")]
+    template_splits = [d for d in splits if "Template" in d.metadata.get("source", "")]
+    
     embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
-    vectorstore = Chroma.from_documents(documents=splits, embedding=embeddings)
-    vector_retriever = vectorstore.as_retriever(search_kwargs={"k": 4})
-
-    bm25_retriever = BM25Retriever.from_documents(splits)
-    bm25_retriever.k = 4
+    
+    # Retriever khusus Pedoman KTI 2023
+    vec_pedoman = Chroma.from_documents(documents=pedoman_splits, embedding=embeddings, collection_name="pedoman").as_retriever(search_kwargs={"k": 2})
+    bm25_pedoman = BM25Retriever.from_documents(pedoman_splits)
+    bm25_pedoman.k = 2
+    
+    # Retriever khusus Template KTI Sistem Informasi
+    vec_template = Chroma.from_documents(documents=template_splits, embedding=embeddings, collection_name="template").as_retriever(search_kwargs={"k": 2})
+    bm25_template = BM25Retriever.from_documents(template_splits)
+    bm25_template.k = 2
     
     # 4. Otomatis mendeteksi model Gemini yang aktif
     client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
@@ -79,16 +87,22 @@ def init_rag_components():
     ])
     
     chain = prompt | llm | StrOutputParser()
-    return bm25_retriever, vector_retriever, chain
+    return (bm25_pedoman, vec_pedoman, bm25_template, vec_template), chain
 
-def hybrid_search(query, bm25_ret, vec_ret):
-    bm25_docs = bm25_ret.invoke(query)
-    vec_docs = vec_ret.invoke(query)
+def hybrid_search(query, retrievers):
+    bm25_pedoman, vec_pedoman, bm25_template, vec_template = retrievers
     
-    # Gabungkan hasil tanpa duplikasi halaman/teks
+    # Ambil hasil berimbang dari kedua dokumen
+    raw_docs = (
+        bm25_pedoman.invoke(query) + 
+        vec_pedoman.invoke(query) + 
+        bm25_template.invoke(query) + 
+        vec_template.invoke(query)
+    )
+    
     seen = set()
     combined = []
-    for doc in bm25_docs + vec_docs:
+    for doc in raw_docs:
         key = (doc.metadata.get("source"), doc.metadata.get("page"), doc.page_content[:100])
         if key not in seen:
             seen.add(key)
