@@ -2,7 +2,6 @@ import os
 import time
 import streamlit as st
 from dotenv import load_dotenv
-from google import genai
 from langchain_community.document_loaders import PyPDFDirectoryLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
@@ -73,20 +72,7 @@ def init_rag_components():
     bm25_template = BM25Retriever.from_documents(template_splits)
     bm25_template.k = 2
     
-    # 4. Otomatis mengambil model Gemini yang mendukung generateContent di API Key kamu
-    client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
-    flash_models = [
-        m.name.replace("models/", "")
-        for m in client.models.list()
-        if "flash" in m.name.lower() and "tts" not in m.name.lower() and "image" not in m.name.lower()
-    ]
-    
-    selected_model = flash_models[0] if flash_models else "gemini-2.5-flash"
-    backup_model = flash_models[1] if len(flash_models) > 1 else selected_model
-    
-    llm = ChatGoogleGenerativeAI(model=selected_model, temperature=0.2)
-    chain = PROMPT_TEMPLATE | llm | StrOutputParser()
-    return (bm25_pedoman, vec_pedoman, bm25_template, vec_template), chain, backup_model
+    return (bm25_pedoman, vec_pedoman, bm25_template, vec_template)
 
 def hybrid_search(query, retrievers):
     bm25_pedoman, vec_pedoman, bm25_template, vec_template = retrievers
@@ -107,11 +93,25 @@ def hybrid_search(query, retrievers):
             combined.append(doc)
     return combined[:6]
 
+def generate_answer(context_text, user_query):
+    # Urutan model stabil yang diuji berurutan jika terjadi gangguan
+    candidate_models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-pro"]
+    last_error = None
+    for model_name in candidate_models:
+        try:
+            llm = ChatGoogleGenerativeAI(model=model_name, temperature=0.2)
+            chain = PROMPT_TEMPLATE | llm | StrOutputParser()
+            return chain.invoke({"context": context_text, "input": user_query})
+        except Exception as e:
+            last_error = e
+            continue
+    raise last_error
+
 if not os.path.exists("data") or not os.listdir("data"):
     st.error("Folder `data/` kosong. Masukkan file `Pedoman KTI UIN Alauddin 2023.pdf` dan `Template KTI Sistem Informasi.pdf`.")
     st.stop()
 
-retrievers, chain, backup_model = init_rag_components()
+retrievers = init_rag_components()
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -132,13 +132,7 @@ if user_query := st.chat_input("Tanyakan aturan margin, font, sitasi, transliter
             retrieved_docs = hybrid_search(user_query, retrievers)
             context_text = "\n\n".join([doc.page_content for doc in retrieved_docs])
             
-            try:
-                answer = chain.invoke({"context": context_text, "input": user_query})
-            except Exception:
-                fallback_llm = ChatGoogleGenerativeAI(model=backup_model, temperature=0.2)
-                fallback_chain = PROMPT_TEMPLATE | fallback_llm | StrOutputParser()
-                answer = fallback_chain.invoke({"context": context_text, "input": user_query})
-                
+            answer = generate_answer(context_text, user_query)
             latency = round(time.time() - start_time, 2)
             
             sources = sorted(set([
